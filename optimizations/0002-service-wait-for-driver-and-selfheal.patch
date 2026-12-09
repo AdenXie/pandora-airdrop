@@ -1,0 +1,104 @@
+--- a/module/service.sh
++++ b/module/service.sh
+@@ -32,9 +32,11 @@
+  set_desc "[⚠ 已自动停用：内核已变更]"
+  exit 0
+ fi
+-j=0
+-while [ "$j" -lt 30 ] && [ ! -r "$BUILD_ID_PATH" ]; do j=$((j + 1)); sleep 1; done
+-if [ "$(sha_of "$BUILD_ID_PATH")" != "$STOCK_NOTE_SHA" ] || [ "$(sha_of "$STOCK_AMSS")" != "$STOCK_AMSS_SHA" ]; then
++# "The stock WLAN module is not there yet" is not "the stock driver changed". On HyperOS the
++# module is often only loaded after Wi-Fi has been switched on once, so only a readable note
++# that hashes differently means a real OTA. While it is missing we stay armed and let the retry
++# loop at the bottom pick it up as soon as Wi-Fi is switched on.
++if [ -r "$BUILD_ID_PATH" ] && { [ "$(sha_of "$BUILD_ID_PATH")" != "$STOCK_NOTE_SHA" ] || [ "$(sha_of "$STOCK_AMSS")" != "$STOCK_AMSS_SHA" ]; }; then
+  restore_settings_only
+  mlog "stock Wi-Fi driver/firmware changed; disabled"
+  set_desc "[⚠ 已自动停用：原厂 Wi-Fi 驱动或固件已变更]"
+@@ -50,9 +52,11 @@
+ # A session that was open when the phone rebooted: put Wi-Fi settings back (radio.sh sees the new boot_id).
+ [ -e "$NATIVE_DIR/saved.env" ] && radio_restore
+ 
+-RUNNER=
++# The runner pid lives in a file instead of a shell variable: apply_state also runs inside the
++# inotify pipeline (a subshell), where a variable would go stale and leak one supervisor per toggle.
++RUNNER_PID="$NATIVE_DIR/runner.pid"
+ start_runner() {
+- [ -n "$RUNNER" ] && kill -0 "$RUNNER" 2>/dev/null && return 0
++ if [ -f "$RUNNER_PID" ] && kill -0 "$(cat "$RUNNER_PID" 2>/dev/null)" 2>/dev/null; then return 0; fi
+  (
+   while :; do
+    "$BB" nsenter -t 1 -m /system/bin/sh "$RUNTIME_DIR/bridge-supervisor.sh" \
+@@ -62,16 +66,31 @@
+    sleep 5
+   done
+  ) &
+- RUNNER=$!
+- mlog "runner started ($RUNNER)"
++ pid=$!
++ echo "$pid" > "$RUNNER_PID"
++ mlog "runner started ($pid)"
+ }
+ 
+ stop_runner() {
+- if [ -n "$RUNNER" ]; then kill -TERM "$RUNNER" 2>/dev/null; RUNNER=; fi
++ if [ -f "$RUNNER_PID" ]; then
++  kill -TERM "$(cat "$RUNNER_PID" 2>/dev/null)" 2>/dev/null
++  rm -f "$RUNNER_PID"
++ fi
+  stop_bridge || mlog "bridge did not stop in time"
+  radio_restore
+ }
+ 
++# sys.xos.exclusive is guarded by saved.env: a leftover 1 with no snapshot and nothing of ours
++# loaded makes every later radio.sh enter fail at its first check, and only a reboot clears it.
++clear_stale_exclusive() {
++ [ -e "$NATIVE_DIR/saved.env" ] && return 0
++ [ -e /sys/class/net/xos0 ] && return 0
++ [ -e /sys/module/qca_cld3_peach_v2/parameters/pt_activate ] && return 0
++ [ "$(getprop sys.xos.exclusive)" = 1 ] || return 0
++ mlog "clearing stale sys.xos.exclusive"
++ setprop sys.xos.exclusive 0
++}
++
+ apply_state() {
+  if [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ]; then
+   stop_runner
+@@ -79,11 +98,13 @@
+   if [ -f "$MODDIR/remove" ]; then set_desc "[🗑 将在重启后卸载]"; else set_desc "[⏸ 已停用]"; fi
+   mlog "paused"
+  else
+-  if ! radio_idle; then
+-   mlog "idle modules failed to load"
+-   set_desc "[⚠ 空闲模块加载失败，请重启]"
++  if [ ! -r "$BUILD_ID_PATH" ] || [ ! -e /sys/module/qca_cld3_peach_v2 ]; then
++   mlog "stock WLAN module not loaded yet; armed, waiting for Wi-Fi"
++   set_desc "[⏳ 等待原厂 Wi-Fi 驱动：打开一次 Wi-Fi 后自动启用]"
+    return 0
+   fi
++  clear_stale_exclusive
++  radio_idle || radio_idle || { mlog "idle modules failed to load"; set_desc "[⚠ 空闲模块加载失败，请重启手机]"; return 0; }
+   start_runner
+   set_desc "[✅ 运行中]"
+  fi
+@@ -91,6 +112,18 @@
+ 
+ apply_state
+ # Block on inotify events for files created/deleted in the module dir (KSU toggles disable/remove there).
+-"$BB" inotifyd - "$MODDIR:nd" 2>/dev/null | while IFS="$(printf '\t')" read -r ev dir name; do
+- case "$name" in disable|remove) apply_state ;; esac
++# While the stock WLAN module has not appeared yet, wake up once a minute to retry, so simply
++# switching Wi-Fi on is enough to arm the module. Once armed the wait is fully blocking (no wakeups).
++while :; do
++ if [ -r "$BUILD_ID_PATH" ]; then
++  "$BB" inotifyd - "$MODDIR:nd" 2>/dev/null | while IFS="$(printf '\t')" read -r ev dir name; do
++   case "$name" in disable|remove) apply_state ;; esac
++  done
++  sleep 5
++ else
++  "$BB" timeout 60 "$BB" inotifyd - "$MODDIR:nd" 2>/dev/null | while IFS="$(printf '\t')" read -r ev dir name; do
++   case "$name" in disable|remove) apply_state ;; esac
++  done
++  apply_state
++ fi
+ done
