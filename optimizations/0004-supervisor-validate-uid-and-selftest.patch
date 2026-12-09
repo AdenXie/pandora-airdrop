@@ -1,0 +1,25 @@
+--- a/runtime/bridge-supervisor.sh
++++ b/runtime/bridge-supervisor.sh
+@@ -16,11 +16,20 @@
+ if test "${1:-}" != locked; then
+  exec "$BB" flock -n "$D/supervisor.lock" /system/bin/sh "$OWLY_XOS/bridge-supervisor.sh" locked
+ fi
+-uid=$(cmd package list packages -U com.miui.mishare.connectivity | sed -n 's/^package:com.miui.mishare.connectivity uid:\([0-9]*\)$/\1/p')
+-test -n "$uid"
++# "list packages -U" prints one line per installed user: take the first and validate it, and back
++# off instead of letting service.sh restart us every 5 s when MIShare is missing for this user.
++uid=$(cmd package list packages -U com.miui.mishare.connectivity 2>/dev/null | sed -n 's/^package:com.miui.mishare.connectivity uid:\([0-9]*\)$/\1/p' | head -n 1)
++case "$uid" in
++ ''|*[!0-9]*) echo "WARN: MIShare not installed for this user; backing off 60 s" >&2; sleep 60; exit 1 ;;
++esac
+ pm grant com.miui.mishare.connectivity android.permission.NETWORK_FACTORY >/dev/null 2>&1 || true
+ case "$(getprop sys.xos.exclusive)" in
+  ''|0) setprop sys.xos.exclusive 0 ;;
++esac
++# ownsRadio() in the compat module reads this through SystemProperties reflection and silently
++# treats a SELinux denial as "radio not ours", which switches the whole Wi-Fi masking off.
++case "$(runcon u:r:platform_app_36:s0 getprop sys.xos.exclusive 2>&1)" in
++ *ermission*|*enied*) echo "WARN: platform_app_36 cannot read sys.xos.exclusive" >&2 ;;
+ esac
+ SEPOLICY_RULE='allow platform_app default_android_service service_manager { find }'
+ # Android 17 (pandora OS4): MIShare runs as platform_app_36, so allow both domains.

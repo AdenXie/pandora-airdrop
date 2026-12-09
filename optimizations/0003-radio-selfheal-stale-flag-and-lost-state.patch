@@ -1,0 +1,54 @@
+--- a/runtime/radio.sh
++++ b/runtime/radio.sh
+@@ -204,7 +204,13 @@
+ 
+ snapshot() {
+  test ! -e "$NATIVE/saved.env"
+- case "$(getprop sys.xos.exclusive)" in ''|0) ;; *) return 1 ;; esac
++ # saved.env is written before the flag is raised and only removed after it is cleared, so a
++ # leftover 1 with no saved.env cannot belong to a live session. Clear it instead of failing:
++ # a hard failure here would block every later enter until the next reboot.
++ case "$(getprop sys.xos.exclusive)" in
++  ''|0) ;;
++  *) log "clearing stale sys.xos.exclusive"; setprop sys.xos.exclusive 0 ;;
++ esac
+  stock_environment
+  check "$NOTE" "$W/notes/.note.gnu.build-id"
+  wifi=$(settings get global wifi_on)
+@@ -257,7 +263,10 @@
+ 
+ unload_experimental() {
+  if test -e /sys/module/wonder; then
+-  test -z "$(ls -A /sys/module/wonder/holders)" || return 1
++  if test -n "$(ls -A /sys/module/wonder/holders)"; then
++   log "wonder still has holders: $(ls -A /sys/module/wonder/holders | tr '\n' ' ')"
++   return 1
++  fi
+   bounded rmmod wonder || return $?
+  fi
+  if test -e "$W/parameters/pt_activate"; then
+@@ -270,7 +279,23 @@
+ 
+ restore() {
+  if test ! -e "$NATIVE/saved.env"; then
+-  if test -e "$W/parameters/pt_activate"; then log "PT driver loaded without saved state"; return 1; fi
++  if test -e "$W/parameters/pt_activate"; then
++   # saved.env can be lost (e.g. /data/local/tmp cleaned) while our driver is still loaded.
++   # Rebuild default settings and tear down instead of demanding a reboot.
++   log "PT driver loaded without saved state; forcing teardown"
++   setstate RESTORING
++   saved_wifi=1; saved_scan=0; saved_cnd=running; saved_hal=running; saved_pci=auto
++   stop_runner || log "runner busy during forced teardown"
++   if ! unload_experimental; then setstate RESTORE_FAILED; return 1; fi
++   while grep -q " $AMSS " /proc/1/mountinfo; do umount "$AMSS" || break; done
++   if test ! -e "$W"; then
++    bounded insmod "$STOCK" || { setstate RESTORE_FAILED; return 1; }
++   fi
++   restore_stock_settings
++   load_idle_modules || log "idle modules not reloaded"
++   setstate STOCK_RESTORED
++   return 0
++  fi
+   load_idle_modules || true
+   setstate STOCK_RESTORED
+   return 0
