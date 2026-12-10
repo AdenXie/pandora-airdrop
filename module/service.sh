@@ -32,12 +32,20 @@ if ! kernel_ok "$(uname -r)"; then
  set_desc "[⚠ 已自动停用：内核已变更]"
  exit 0
 fi
-j=0
-while [ "$j" -lt 30 ] && [ ! -r "$BUILD_ID_PATH" ]; do j=$((j + 1)); sleep 1; done
-if ! stock_note_ok "$(sha_of "$BUILD_ID_PATH")" || [ "$(sha_of "$STOCK_AMSS")" != "$STOCK_AMSS_SHA" ]; then
+if [ "$(sha_of "$STOCK_AMSS")" != "$STOCK_AMSS_SHA" ]; then
  restore_settings_only
- mlog "stock Wi-Fi driver/firmware changed; disabled"
- set_desc "[⚠ 已自动停用：原厂 Wi-Fi 驱动或固件已变更]"
+ mlog "stock Wi-Fi firmware changed; disabled"
+ set_desc "[⚠ 已自动停用：原厂 Wi-Fi 固件已变更]"
+ exit 0
+fi
+# On HyperOS the stock WLAN module may not be loaded until Wi-Fi is switched on once.
+# Only a readable build-id that does not match our allowlist means a real OTA driver change;
+# if the module is not loaded yet we stay armed and re-verify as soon as it appears.
+if [ -r "$BUILD_ID_PATH" ] && [ ! -e /sys/module/qca_cld3_peach_v2/parameters/pt_activate ] && \
+   ! stock_note_ok "$(sha_of "$BUILD_ID_PATH")"; then
+ restore_settings_only
+ mlog "stock Wi-Fi driver changed; disabled"
+ set_desc "[⚠ 已自动停用：原厂 Wi-Fi 驱动已变更]"
  exit 0
 fi
 
@@ -50,9 +58,10 @@ fi
 # A session that was open when the phone rebooted: put Wi-Fi settings back (radio.sh sees the new boot_id).
 [ -e "$NATIVE_DIR/saved.env" ] && radio_restore
 
-RUNNER=
+# Keep runner pid in a file: apply_state also runs inside the inotify pipeline subshell.
+RUNNER_PID="$NATIVE_DIR/runner.pid"
 start_runner() {
- [ -n "$RUNNER" ] && kill -0 "$RUNNER" 2>/dev/null && return 0
+ if [ -f "$RUNNER_PID" ] && kill -0 "$(cat "$RUNNER_PID" 2>/dev/null)" 2>/dev/null; then return 0; fi
  (
   while :; do
    "$BB" nsenter -t 1 -m /system/bin/sh "$RUNTIME_DIR/bridge-supervisor.sh" \
@@ -62,14 +71,27 @@ start_runner() {
    sleep 5
   done
  ) &
- RUNNER=$!
- mlog "runner started ($RUNNER)"
+ pid=$!
+ echo "$pid" > "$RUNNER_PID"
+ mlog "runner started ($pid)"
 }
 
 stop_runner() {
- if [ -n "$RUNNER" ]; then kill -TERM "$RUNNER" 2>/dev/null; RUNNER=; fi
+ if [ -f "$RUNNER_PID" ]; then
+  kill -TERM "$(cat "$RUNNER_PID" 2>/dev/null)" 2>/dev/null
+  rm -f "$RUNNER_PID"
+ fi
  stop_bridge || mlog "bridge did not stop in time"
  radio_restore
+}
+
+clear_stale_exclusive() {
+ [ -e "$NATIVE_DIR/saved.env" ] && return 0
+ [ -e /sys/class/net/xos0 ] && return 0
+ [ -e /sys/module/qca_cld3_peach_v2/parameters/pt_activate ] && return 0
+ [ "$(getprop sys.xos.exclusive)" = 1 ] || return 0
+ mlog "clearing stale sys.xos.exclusive"
+ setprop sys.xos.exclusive 0
 }
 
 apply_state() {
@@ -79,9 +101,24 @@ apply_state() {
   if [ -f "$MODDIR/remove" ]; then set_desc "[🗑 将在重启后卸载]"; else set_desc "[⏸ 已停用]"; fi
   mlog "paused"
  else
-  if ! radio_idle; then
+  if [ ! -r "$BUILD_ID_PATH" ] || [ ! -e /sys/module/qca_cld3_peach_v2 ]; then
+   mlog "stock WLAN module not loaded yet; armed, waiting for Wi-Fi"
+   set_desc "[⏳ 等待原厂 Wi-Fi 驱动：打开一次 Wi-Fi 后自动启用]"
+   return 0
+  fi
+  if [ ! -e /sys/module/qca_cld3_peach_v2/parameters/pt_activate ]; then
+   if ! stock_note_ok "$(sha_of "$BUILD_ID_PATH")" || [ "$(sha_of "$STOCK_AMSS")" != "$STOCK_AMSS_SHA" ]; then
+    stop_runner
+    restore_settings_only
+    mlog "stock Wi-Fi driver/firmware changed; disabled"
+    set_desc "[⚠ 已自动停用：原厂 Wi-Fi 驱动或固件已变更]"
+    return 2
+   fi
+  fi
+  clear_stale_exclusive
+  if ! radio_idle && ! radio_idle; then
    mlog "idle modules failed to load"
-   set_desc "[⚠ 空闲模块加载失败，请重启]"
+   set_desc "[⚠ 空闲模块加载失败，请重启手机]"
    return 0
   fi
   start_runner
@@ -89,8 +126,21 @@ apply_state() {
  fi
 }
 
-apply_state
+apply_state || { [ "$?" = 2 ] && exit 0; }
 # Block on inotify events for files created/deleted in the module dir (KSU toggles disable/remove there).
-"$BB" inotifyd - "$MODDIR:nd" 2>/dev/null | while IFS="$(printf '\t')" read -r ev dir name; do
- case "$name" in disable|remove) apply_state ;; esac
+# While the stock WLAN module has not appeared yet, wake up once a minute to retry so switching Wi-Fi on
+# arms the module without a reboot. Once armed, the wait is fully blocking with no idle wakeups.
+while :; do
+ if [ -r "$BUILD_ID_PATH" ]; then
+  "$BB" inotifyd - "$MODDIR:nd" 2>/dev/null | while IFS="$(printf '\t')" read -r ev dir name; do
+   case "$name" in disable|remove) apply_state ;; esac
+  done
+  sleep 5
+ else
+  "$BB" timeout 60 "$BB" inotifyd - "$MODDIR:nd" 2>/dev/null | while IFS="$(printf '\t')" read -r ev dir name; do
+   case "$name" in disable|remove) apply_state ;; esac
+  done
+  rc=0; apply_state || rc=$?
+  [ "$rc" = 2 ] && exit 0
+ fi
 done

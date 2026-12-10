@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# Xiaomi 17 series / K90 Pro Max (pandora / pudding / popsicle / myron) xos0 radio backend for native MIShare, adapted from houji-airdrop runtime/owly-xos/radio.sh.
+# Xiaomi 17 series / K90 Pro Max (pandora / pudding / popsicle / nezha / myron) xos0 radio backend for native MIShare, adapted from houji-airdrop runtime/owly-xos/radio.sh.
 # Runtime only: nothing is written to any partition; the Samsung S26U amss20.bin is a bind mount (gone on reboot).
 # Actions: idle | enter | restore | status
 #   idle   : stock Wi-Fi + pandora_wonder_bridge + wonder(synthetic) loaded, so /proc/sys/net/wonder/wonder_enable
@@ -212,7 +212,12 @@ restore_stock_settings() {
 
 snapshot() {
  test ! -e "$NATIVE/saved.env"
- case "$(getprop sys.xos.exclusive)" in ''|0) ;; *) return 1 ;; esac
+ # saved.env is written before sys.xos.exclusive=1 and removed only after it is cleared;
+ # a leftover 1 with no saved.env is stale and would otherwise block every later enter until reboot.
+ case "$(getprop sys.xos.exclusive)" in
+  ''|0) ;;
+  *) log "clearing stale sys.xos.exclusive"; setprop sys.xos.exclusive 0 ;;
+ esac
  stock_environment
  note=$(sha256sum "$W/notes/.note.gnu.build-id" 2>/dev/null | awk '{print $1}')
  stock_note_ok "$note"
@@ -266,7 +271,10 @@ release_pt() {
 
 unload_experimental() {
  if test -e /sys/module/wonder; then
-  test -z "$(ls -A /sys/module/wonder/holders)" || return 1
+  if test -n "$(ls -A /sys/module/wonder/holders)"; then
+   log "wonder still has holders: $(ls -A /sys/module/wonder/holders | tr '\n' ' ')"
+   return 1
+  fi
   bounded rmmod wonder || return $?
  fi
  if test -e "$W/parameters/pt_activate"; then
@@ -279,7 +287,26 @@ unload_experimental() {
 
 restore() {
  if test ! -e "$NATIVE/saved.env"; then
-  if test -e "$W/parameters/pt_activate"; then log "PT driver loaded without saved state"; return 1; fi
+  if test -e "$W/parameters/pt_activate"; then
+   log "PT driver loaded without saved state; forcing teardown"
+   setstate RESTORING
+   saved_wifi=1; saved_scan=0; saved_cnd=running; saved_hal=running; saved_pci=auto
+   stop_runner || log "runner busy during forced teardown"
+   if ! unload_experimental; then setstate RESTORE_FAILED; return 1; fi
+   while grep -q " $AMSS " /proc/1/mountinfo; do
+    umount "$AMSS" || { setstate RESTORE_FAILED; return 1; }
+   done
+   check "$ORIG" "$AMSS" || { setstate RESTORE_FAILED; return 1; }
+   if test ! -e "$W"; then
+    bounded insmod "$STOCK" || { setstate RESTORE_FAILED; return 1; }
+   fi
+   cur_note=$(sha256sum "$W/notes/.note.gnu.build-id" 2>/dev/null | awk '{print $1}')
+   stock_note_ok "$cur_note" || { setstate RESTORE_FAILED; return 1; }
+   restore_stock_settings
+   load_idle_modules || log "idle modules not reloaded"
+   setstate STOCK_RESTORED
+   return 0
+  fi
   load_idle_modules || true
   setstate STOCK_RESTORED
   return 0

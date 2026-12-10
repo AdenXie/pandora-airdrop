@@ -22,7 +22,7 @@ ui_print "- 系统: HyperOS $os (SDK $sdk)"
 ui_print "- 内核: $kernel"
 
 case " $SUPPORTED_DEVICES " in *" $device "*) ;; *)
- abort "! 仅支持小米 17 系列 (pandora/pudding/popsicle) 和 REDMI K90 Pro Max (myron)，当前为 $device" ;;
+ abort "! 仅支持小米 17 系列 (pandora/pudding/popsicle/nezha) 和 REDMI K90 Pro Max (myron)，当前为 $device" ;;
 esac
 [ "$sdk" = "$EXPECTED_SDK" ] || abort "! 需要 Android 17 (SDK $EXPECTED_SDK)，当前为 SDK $sdk"
 if ! kernel_ok "$kernel"; then
@@ -39,8 +39,12 @@ if grep -q " $STOCK_AMSS " /proc/1/mountinfo; then
  abort "! 原厂 Wi-Fi 固件正被替换中，请先重启手机再安装"
 fi
 [ "$(sha_of "$STOCK_AMSS")" = "$STOCK_AMSS_SHA" ] || abort "! 原厂 Wi-Fi 固件版本不匹配（系统可能已更新）"
-[ -r "$BUILD_ID_PATH" ] || abort "! 原厂 Wi-Fi 驱动未加载，请打开一次 Wi-Fi 后重试"
-stock_note_ok "$(sha_of "$BUILD_ID_PATH")" || abort "! 原厂 Wi-Fi 驱动版本不匹配（系统可能已更新）"
+if [ -r "$BUILD_ID_PATH" ]; then
+ stock_note_ok "$(sha_of "$BUILD_ID_PATH")" || abort "! 原厂 Wi-Fi 驱动版本不匹配（系统可能已更新）"
+else
+ ui_print "- 原厂 Wi-Fi 驱动尚未加载（Wi-Fi 可能关着），本次跳过驱动校验"
+ ui_print "  开机后会在驱动加载时重新校验，若不匹配将自动停用"
+fi
 
 vc=$(dumpsys package "$MISHARE_PKG" 2>/dev/null | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -n 1)
 [ -n "$vc" ] || abort "! 未找到小米互传 ($MISHARE_PKG)"

@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-Lets Xiaomi Share (小米互传) on the Xiaomi 17 series (`pandora`, `pudding`, `popsicle`) and REDMI K90 Pro Max (`myron`) exchange files directly over native AirDrop with an iPhone, iPad, or Mac. No Mac relay and no Xiaomi Share iOS app needed.
+Lets Xiaomi Share (小米互传) on the Xiaomi 17 series (`pandora`, `pudding`, `popsicle`, `nezha`) and REDMI K90 Pro Max (`myron`) exchange files directly over native AirDrop with an iPhone, iPad, or Mac. No Mac relay and no Xiaomi Share iOS app needed.
 
 Inspired by [houji-airdrop](https://github.com/ha0xin/houji-airdrop), a similar project for the Xiaomi 14, and ported to the Xiaomi 17 Pro's hardware and system.
 
@@ -20,7 +20,7 @@ Inspired by [houji-airdrop](https://github.com/ha0xin/houji-airdrop), a similar 
 
 Only this exact combination is supported. If anything differs, the installer aborts without changing anything:
 
-- Xiaomi 17 Pro (`pandora`), Xiaomi 17 (`pudding`), Xiaomi 17 Pro Max (`popsicle`), or REDMI K90 Pro Max (`myron`), Android 17 (SDK 37). The 17 Pro is tested on HyperOS OS4.0.6.0 and OS4.0.8.0; the 17 was tested by the community on OS4.0.6.0 ([#1](https://github.com/AdenXie/pandora-airdrop/pull/1)). All share the same kernel, WLAN firmware and stock driver, so one set of modules serves all of them
+- Xiaomi 17 Pro (`pandora`), Xiaomi 17 (`pudding`), Xiaomi 17 Pro Max (`popsicle`), Xiaomi 17 Ultra (`nezha`), or REDMI K90 Pro Max (`myron`), Android 17 (SDK 37). The 17 Pro is tested on HyperOS OS4.0.6.0, OS4.0.8.0, and OS4.0.10.0; the 17 ([#1](https://github.com/AdenXie/pandora-airdrop/pull/1)) and 17 Ultra ([#5](https://github.com/AdenXie/pandora-airdrop/issues/5)) were verified by the community. All share the same kernel, WLAN firmware and stock driver, so one set of modules serves all of them
 - Kernel 6.12.69 android16-6 GKI (4K pages). OTAs that keep this kernel version are fine; if the stock Wi‑Fi driver or firmware changes, the installer refuses and the module disables itself
 - KernelSU (tested in LKM mode) + LSPosed
 - Xiaomi Share 5.4.1 or 5.5.0 (AirDrop should work on other versions; Live Photo merging may not)

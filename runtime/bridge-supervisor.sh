@@ -16,8 +16,11 @@ mkdir -p "$D" "$OWLY_XOS/state"
 if test "${1:-}" != locked; then
  exec "$BB" flock -n "$D/supervisor.lock" /system/bin/sh "$OWLY_XOS/bridge-supervisor.sh" locked
 fi
-uid=$(cmd package list packages -U com.miui.mishare.connectivity | sed -n 's/^package:com.miui.mishare.connectivity uid:\([0-9]*\)$/\1/p')
-test -n "$uid"
+# "list packages -U" may print multiple lines under multi-user / dual-apps; take the first and validate.
+uid=$(cmd package list packages -U com.miui.mishare.connectivity 2>/dev/null | sed -n 's/^package:com.miui.mishare.connectivity uid:\([0-9]*\)$/\1/p' | head -n 1)
+case "$uid" in
+ ''|*[!0-9]*) echo "WARN: MIShare not installed for this user; backing off 60 s" >&2; sleep 60; exit 1 ;;
+esac
 pm grant com.miui.mishare.connectivity android.permission.NETWORK_FACTORY >/dev/null 2>&1 || true
 case "$(getprop sys.xos.exclusive)" in
  ''|0) setprop sys.xos.exclusive 0 ;;
