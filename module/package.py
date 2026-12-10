@@ -12,6 +12,7 @@ SHA-256 of the verified build; a mismatch is a warning, or an error with --stric
 """
 import argparse
 import hashlib
+import json
 import re
 import sys
 import zipfile
@@ -65,6 +66,7 @@ def main():
     ap.add_argument('--firmware', type=Path, help='Samsung S26U amss20.bin to bundle (private builds only)')
     ap.add_argument('--out', type=Path, default=HERE.parent / 'dist')
     ap.add_argument('--strict', action='store_true', help='fail when an input differs from the tested build')
+    ap.add_argument('--sync-update-json', action='store_true', help='rewrite repo update.json to match module.prop')
     a = ap.parse_args()
 
     def check(name, data, want):
@@ -99,6 +101,23 @@ def main():
     manifest = ''.join(f'{sha(d)}  {k}\n' for k, d in payload.items()) + f'{FW_SHA}  {FW_REL}\n'
     prop = (HERE / 'module.prop').read_text(encoding='utf-8')
     version = re.search(r'^version=(\S+)', prop, re.M).group(1)
+    version_code = int(re.search(r'^versionCode=(\d+)', prop, re.M).group(1))
+    update_json_path = HERE.parent / 'update.json'
+    expected_update = {
+        'version': version,
+        'versionCode': version_code,
+        'zipUrl': f'https://github.com/AdenXie/pandora-airdrop/releases/download/{version}/pandora-airdrop-{version}.zip',
+        'changelog': 'https://raw.githubusercontent.com/AdenXie/pandora-airdrop/main/CHANGELOG.md',
+    }
+    if a.sync_update_json:
+        update_json_path.write_text(json.dumps(expected_update, indent=2) + '\n', encoding='utf-8', newline='\n')
+    elif update_json_path.exists():
+        cur_update = json.loads(update_json_path.read_text(encoding='utf-8'))
+        if cur_update != expected_update:
+            msg = f'update.json ({cur_update.get("version")}/{cur_update.get("versionCode")}) differs from module.prop ({version}/{version_code}); run with --sync-update-json'
+            if a.strict:
+                sys.exit(msg)
+            print('warning:', msg)
     a.out.mkdir(parents=True, exist_ok=True)
     zpath = a.out / f'pandora-airdrop-{version}{"-with-firmware" if fw else ""}.zip'
     with zipfile.ZipFile(zpath, 'w') as zf:
