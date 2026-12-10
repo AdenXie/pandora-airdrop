@@ -29,7 +29,15 @@ STOCK_AMSS=/vendor/firmware_mnt/image/peach/amss20.bin
 STOCK_AMSS_SHA=8d0ac09be5489393ed23c19ace3ea9e44ceff5e29c4bb75ea3d22acf26d92e8f
 STOCK_KO=/vendor_dlkm/lib/modules/qca_cld3_peach_v2.ko
 BUILD_ID_PATH=/sys/module/qca_cld3_peach_v2/notes/.note.gnu.build-id
-STOCK_NOTE_SHA=e2db5a4c55b3664d2aa3d5ce4dc24af67df31f58d88f4e65121fd5aa0b050ecd
+# Verified stock qca_cld3_peach_v2.ko .note.gnu.build-id SHA-256 allowlist:
+# - e2db5a4c... : HyperOS OS4.0.6.0 / OS4.0.8.0
+# - 5e493a1c... : HyperOS OS4.0.10.0 (same kernel KMI, amss20.bin, and symbol CRCs)
+STOCK_NOTE_SHAS="e2db5a4c55b3664d2aa3d5ce4dc24af67df31f58d88f4e65121fd5aa0b050ecd 5e493a1c8dc219e6e2f2c6bc502ee6a5b0211bfd313e23cf0f5237d790e3c976"
+stock_note_ok() {
+ [ -n "$1" ] || return 1
+ case " $STOCK_NOTE_SHAS " in *" $1 "*) return 0 ;; esac
+ return 1
+}
 # Samsung Galaxy S26 Ultra (SM-S948B, S948BXXS6BZK1) WLAN firmware. Not redistributable: users supply it.
 S26U_FW_REL=firmware/s26u-amss20.bin
 S26U_FW_SHA=71fc5c2eb2df048b6c4b494564cfbef730db879a3d8b4426c31ad23b5d448860

@@ -34,7 +34,7 @@ if ! kernel_ok "$(uname -r)"; then
 fi
 j=0
 while [ "$j" -lt 30 ] && [ ! -r "$BUILD_ID_PATH" ]; do j=$((j + 1)); sleep 1; done
-if [ "$(sha_of "$BUILD_ID_PATH")" != "$STOCK_NOTE_SHA" ] || [ "$(sha_of "$STOCK_AMSS")" != "$STOCK_AMSS_SHA" ]; then
+if ! stock_note_ok "$(sha_of "$BUILD_ID_PATH")" || [ "$(sha_of "$STOCK_AMSS")" != "$STOCK_AMSS_SHA" ]; then
  restore_settings_only
  mlog "stock Wi-Fi driver/firmware changed; disabled"
  set_desc "[⚠ 已自动停用：原厂 Wi-Fi 驱动或固件已变更]"

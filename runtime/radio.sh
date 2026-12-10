@@ -27,7 +27,15 @@ PCI=/sys/bus/pci/devices/0000:01:00.0/power/control
 ORIG=8d0ac09be5489393ed23c19ace3ea9e44ceff5e29c4bb75ea3d22acf26d92e8f       # stock amss20.bin
 CANDIDATE=71fc5c2eb2df048b6c4b494564cfbef730db879a3d8b4426c31ad23b5d448860  # S26U S948BXXS6BZK1 amss20.bin
 CANDIDATE_SIZE=7364672
-NOTE=e2db5a4c55b3664d2aa3d5ce4dc24af67df31f58d88f4e65121fd5aa0b050ecd       # stock driver build-id note
+# Verified stock qca_cld3_peach_v2.ko .note.gnu.build-id SHA-256 allowlist:
+# - e2db5a4c... : HyperOS OS4.0.6.0 / OS4.0.8.0
+# - 5e493a1c... : HyperOS OS4.0.10.0 (same kernel KMI, amss20.bin, and symbol CRCs)
+STOCK_NOTES="e2db5a4c55b3664d2aa3d5ce4dc24af67df31f58d88f4e65121fd5aa0b050ecd 5e493a1c8dc219e6e2f2c6bc502ee6a5b0211bfd313e23cf0f5237d790e3c976"
+stock_note_ok() {
+ test -n "$1" || return 1
+ case " $STOCK_NOTES " in *" $1 "*) return 0 ;; esac
+ return 1
+}
 # Same GKI KMI check as module/common.sh: stock 6.12.69-android16-6-*-4k, or a locally
 # rebuilt 6.12.69 kernel that still carries the -4k page-size tag (e.g. 6.12.69-4k-g...-dirty).
 kernel_ok() {
@@ -206,7 +214,8 @@ snapshot() {
  test ! -e "$NATIVE/saved.env"
  case "$(getprop sys.xos.exclusive)" in ''|0) ;; *) return 1 ;; esac
  stock_environment
- check "$NOTE" "$W/notes/.note.gnu.build-id"
+ note=$(sha256sum "$W/notes/.note.gnu.build-id" 2>/dev/null | awk '{print $1}')
+ stock_note_ok "$note"
  wifi=$(settings get global wifi_on)
  scan=$(settings get global wifi_scan_always_enabled)
  cnd=$(getprop init.svc.vendor.cnd)
@@ -215,8 +224,8 @@ snapshot() {
  case "$wifi" in 0|1) ;; *) return 1 ;; esac
  case "$scan" in 0|1) ;; *) scan=0 ;; esac
  umask 077
- printf 'saved_wifi=%s\nsaved_scan=%s\nsaved_cnd=%s\nsaved_hal=%s\nsaved_pci=%s\nsaved_boot=%s\n' \
-  "$wifi" "$scan" "$cnd" "$hal" "$pci" "$(cat /proc/sys/kernel/random/boot_id)" > "$STATE/snapshot.tmp"
+ printf 'saved_wifi=%s\nsaved_scan=%s\nsaved_cnd=%s\nsaved_hal=%s\nsaved_pci=%s\nsaved_boot=%s\nsaved_note=%s\n' \
+  "$wifi" "$scan" "$cnd" "$hal" "$pci" "$(cat /proc/sys/kernel/random/boot_id)" "$note" > "$STATE/snapshot.tmp"
  mv "$STATE/snapshot.tmp" "$NATIVE/saved.env"
 }
 
@@ -294,7 +303,9 @@ restore() {
  while grep -q " $AMSS " /proc/1/mountinfo; do umount "$AMSS" || return $?; done
  check "$ORIG" "$AMSS" || return $?
  if test ! -e "$W"; then bounded insmod "$STOCK" || return $?; fi
- check "$NOTE" "$W/notes/.note.gnu.build-id" || return $?
+ cur_note=$(sha256sum "$W/notes/.note.gnu.build-id" 2>/dev/null | awk '{print $1}')
+ stock_note_ok "$cur_note" || return 1
+ if test -n "${saved_note:-}"; then test "$cur_note" = "$saved_note" || return 1; fi
  restore_stock_settings
  mv "$NATIVE/saved.env" "$STATE/last-restored.env"
  load_idle_modules || log "idle modules not reloaded"

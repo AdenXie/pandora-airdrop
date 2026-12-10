@@ -40,7 +40,7 @@ if grep -q " $STOCK_AMSS " /proc/1/mountinfo; then
 fi
 [ "$(sha_of "$STOCK_AMSS")" = "$STOCK_AMSS_SHA" ] || abort "! 原厂 Wi-Fi 固件版本不匹配（系统可能已更新）"
 [ -r "$BUILD_ID_PATH" ] || abort "! 原厂 Wi-Fi 驱动未加载，请打开一次 Wi-Fi 后重试"
-[ "$(sha_of "$BUILD_ID_PATH")" = "$STOCK_NOTE_SHA" ] || abort "! 原厂 Wi-Fi 驱动版本不匹配（系统可能已更新）"
+stock_note_ok "$(sha_of "$BUILD_ID_PATH")" || abort "! 原厂 Wi-Fi 驱动版本不匹配（系统可能已更新）"
 
 vc=$(dumpsys package "$MISHARE_PKG" 2>/dev/null | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -n 1)
 [ -n "$vc" ] || abort "! 未找到小米互传 ($MISHARE_PKG)"
